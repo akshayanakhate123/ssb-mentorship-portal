@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SSB Mentorship Booking Portal</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <?!= include('styles'); ?>
+</head>
+<body>
+
+<!-- ============================================================
+     LOADING SCREEN
+============================================================ -->
+<div id="loading-screen">
+  <div class="loading-logo">SSB</div>
+  <div class="loading-sub">Mentorship Booking Portal</div>
+  <div class="loading-spinner"></div>
+</div>
+
+<!-- ============================================================
+     ACCESS DENIED
+============================================================ -->
+<div id="access-denied" style="display:none;">
+  <div class="denied-card">
+    <div class="denied-icon">&#128683;</div>
+    <div class="denied-title">Student Not Found</div>
+    <p class="denied-email" id="denied-email"></p>
+    <p style="font-size:13px;color:#666;margin-bottom:24px;">
+      Your Google account is not registered in the SSB Mentorship Portal.
+      Please contact your program administrator to get access.
+    </p>
+    <a href="#" id="contact-admin-btn" class="btn btn-primary btn-full" style="justify-content:center;">
+      <i class="bi bi-envelope"></i> Contact Admin
+    </a>
+  </div>
+</div>
+
+<!-- ============================================================
+     MENTOR PORTAL (separate view for mentors)
+============================================================ -->
+<div id="mentor-portal">
+  <div class="mentor-portal-header">
+    <div>
+      <div class="mentor-portal-logo">SSB Mentorship Portal</div>
+      <div style="color:var(--green-accent);font-size:11px;letter-spacing:0.5px;">MENTOR VIEW</div>
+    </div>
+    <div class="mentor-portal-user">
+      <i class="bi bi-person-circle"></i>
+      <span id="mentor-portal-name"></span>
+    </div>
+  </div>
+
+  <div class="mentor-portal-content">
+    <div class="section-header mb-24">
+      <div>
+        <div class="section-title">Pending Feedback</div>
+        <div class="section-sub">Please submit feedback for completed sessions</div>
+      </div>
+    </div>
+    <div id="mentor-sessions-container">
+      <div class="empty-state">
+        <div class="loading-spinner" style="margin:0 auto;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     STUDENT APP WRAPPER
+============================================================ -->
+<div id="app-wrapper">
+
+  <!-- SIDEBAR OVERLAY (mobile) -->
+  <div class="sidebar-overlay" id="sidebar-overlay" onclick="closeSidebar()"></div>
+
+  <!-- SIDEBAR -->
+  <nav id="sidebar">
+    <div class="sidebar-logo">
+      <div class="logo-text">SSB</div>
+      <div class="logo-sub">Mentorship Portal</div>
+    </div>
+
+    <div class="sidebar-nav">
+      <div class="nav-label">Menu</div>
+
+      <button class="nav-item active" data-page="dashboard" onclick="navigateTo('dashboard')">
+        <i class="bi bi-grid-1x2-fill"></i>
+        Dashboard
+      </button>
+
+      <button class="nav-item" data-page="mentors" onclick="navigateTo('mentors')">
+        <i class="bi bi-people-fill"></i>
+        Find a Mentor
+      </button>
+
+      <button class="nav-item" data-page="sessions" onclick="navigateTo('sessions')">
+        <i class="bi bi-calendar2-week-fill"></i>
+        My Sessions
+      </button>
+
+      <div class="nav-label" style="margin-top:16px;">General</div>
+
+      <button class="nav-item" data-page="help" onclick="navigateTo('help')">
+        <i class="bi bi-question-circle"></i>
+        Help & Support
+      </button>
+    </div>
+
+    <div class="sidebar-user">
+      <div class="d-flex align-center gap-8">
+        <div class="user-avatar" id="sidebar-avatar">?</div>
+        <div style="min-width:0;">
+          <div class="user-name" id="sidebar-user-name">Loading...</div>
+          <div class="user-role" id="sidebar-user-role"></div>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <!-- MAIN CONTENT -->
+  <div id="main-content">
+
+    <!-- TOPBAR -->
+    <header id="topbar">
+      <div class="d-flex align-center gap-12">
+        <button class="hamburger" onclick="toggleSidebar()">
+          <i class="bi bi-list"></i>
+        </button>
+        <div class="topbar-title" id="topbar-title">Dashboard</div>
+      </div>
+      <div class="topbar-right">
+        <div class="topbar-user">
+          <div class="user-avatar" id="topbar-avatar" style="width:32px;height:32px;font-size:12px;">?</div>
+          <div>
+            <div class="topbar-user-name" id="topbar-name">Loading...</div>
+            <div class="topbar-user-email" id="topbar-email"></div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ============================================================
+         DASHBOARD PAGE
+    ============================================================ -->
+    <div class="page active" id="page-dashboard">
+
+      <!-- Page loader overlay -->
+      <div id="page-dashboard-loader" style="display:none;justify-content:center;padding:48px;">
+        <div class="loading-spinner" style="border-top-color:var(--green-light);"></div>
+      </div>
+
+      <!-- Student Info Banner -->
+      <div class="panel mb-24" style="background:linear-gradient(135deg,var(--green-dark),var(--green-mid));border:none;">
+        <div class="panel-body" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;">
+          <div>
+            <div style="color:var(--green-accent);font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;margin-bottom:4px;">Welcome back</div>
+            <div style="font-family:'Fraunces',serif;font-size:22px;color:#fff;font-weight:700;" id="dash-student-name">...</div>
+            <div style="color:rgba(255,255,255,0.7);font-size:13px;margin-top:4px;">
+              Roll No: <span id="dash-roll" style="color:var(--green-accent);font-weight:600;">...</span>
+              &nbsp;&bull;&nbsp;
+              Batch: <span id="dash-batch" style="color:var(--green-accent);font-weight:600;">...</span>
+            </div>
+          </div>
+          <button class="btn" style="background:var(--green-accent);color:var(--green-dark);font-weight:700;" onclick="navigateTo('mentors')">
+            <i class="bi bi-calendar-plus"></i> Book a Session
+          </button>
+        </div>
+      </div>
+
+      <!-- Stat Cards -->
+      <div class="stat-cards">
+        <div class="stat-card primary">
+          <div class="stat-label">Total Sessions</div>
+          <div class="stat-value" id="stat-total">0</div>
+          <div class="stat-icon"><i class="bi bi-calendar-check"></i></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Upcoming</div>
+          <div class="stat-value" id="stat-upcoming">0</div>
+          <div class="stat-icon"><i class="bi bi-calendar-event-fill"></i></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Completed</div>
+          <div class="stat-value" id="stat-completed">0</div>
+          <div class="stat-icon"><i class="bi bi-check-circle-fill"></i></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Pending Feedback</div>
+          <div class="stat-value" id="stat-pending-fb">0</div>
+          <div class="stat-icon"><i class="bi bi-star-fill"></i></div>
+        </div>
+      </div>
+
+      <!-- Sessions Table -->
+      <div class="panel">
+        <div class="panel-header" style="flex-wrap:wrap;gap:12px;">
+          <div>
+            <div class="panel-title">My Sessions</div>
+            <div class="text-muted" style="font-size:12px;">Sorted by latest first</div>
+          </div>
+          <div class="d-flex align-center gap-8" style="flex-wrap:wrap;">
+            <div class="tab-filters" id="dashboard-tabs">
+              <button class="tab-btn active" onclick="filterSessionsTab('dashboard','all',this)">All <span class="tab-count" id="dash-count-all"></span></button>
+              <button class="tab-btn" onclick="filterSessionsTab('dashboard','upcoming',this)">Upcoming <span class="tab-count" id="dash-count-upcoming"></span></button>
+              <button class="tab-btn" onclick="filterSessionsTab('dashboard','completed',this)">Completed <span class="tab-count" id="dash-count-completed"></span></button>
+            </div>
+            <button class="btn btn-ghost btn-sm" onclick="navigateTo('mentors')">
+              <i class="bi bi-plus"></i> New Session
+            </button>
+          </div>
+        </div>
+
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Session</th>
+                <th>Mentor</th>
+                <th>Date & Time</th>
+                <th>Meet Link</th>
+                <th>Your Feedback</th>
+                <th>Mentor Feedback</th>
+              </tr>
+            </thead>
+            <tbody id="dashboard-sessions-body">
+              <tr>
+                <td colspan="6">
+                  <div class="empty-state">
+                    <i class="bi bi-calendar-x"></i>
+                    <p>No sessions yet. Book your first session!</p>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div><!-- /page-dashboard -->
+
+    <!-- ============================================================
+         MENTORS PAGE
+    ============================================================ -->
+    <div class="page" id="page-mentors">
+
+      <div class="section-header mb-24">
+        <div>
+          <div class="section-title">Find a Mentor</div>
+          <div class="section-sub">Browse and book a session with an SSB mentor</div>
+        </div>
+        <div class="search-bar">
+          <i class="bi bi-search"></i>
+          <input type="text" class="form-control" id="mentor-search" placeholder="Search mentors..." oninput="filterMentors()">
+        </div>
+      </div>
+
+      <div class="mentor-grid" id="mentor-grid">
+        <div class="empty-state">
+          <div class="loading-spinner" style="margin:0 auto;border-top-color:var(--green-light);"></div>
+          <p class="mt-8">Loading mentors...</p>
+        </div>
+      </div>
+
+    </div><!-- /page-mentors -->
+
+    <!-- ============================================================
+         SESSIONS PAGE
+    ============================================================ -->
+    <div class="page" id="page-sessions">
+
+      <div id="page-sessions-loader" style="display:none;justify-content:center;padding:48px;">
+        <div class="loading-spinner" style="border-top-color:var(--green-light);"></div>
+      </div>
+
+     <div class="section-header mb-24" style="flex-wrap:wrap;gap:12px;">
+        <div>
+          <div class="section-title">My Sessions</div>
+          <div class="section-sub">Full history of your mentorship sessions</div>
+        </div>
+        <div class="tab-filters" id="sessions-tabs">
+          <button class="tab-btn active" onclick="filterSessionsTab('sessions','all',this)">All <span class="tab-count" id="sess-count-all"></span></button>
+          <button class="tab-btn" onclick="filterSessionsTab('sessions','upcoming',this)">Upcoming <span class="tab-count" id="sess-count-upcoming"></span></button>
+          <button class="tab-btn" onclick="filterSessionsTab('sessions','completed',this)">Completed <span class="tab-count" id="sess-count-completed"></span></button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Session</th>
+                <th>Mentor</th>
+                <th>Date & Time</th>
+                <th>Meet Link</th>
+                <th>Recording</th>
+                <th>Your Feedback</th>
+                <th>Mentor Feedback</th>
+              </tr>
+            </thead>
+            <tbody id="sessions-tbody">
+              <tr>
+                <td colspan="7">
+                  <div class="empty-state">
+                    <i class="bi bi-calendar-x"></i>
+                    <p>No sessions yet.</p>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div><!-- /page-sessions -->
+
+    <!-- ============================================================
+         HELP & SUPPORT PAGE
+    ============================================================ -->
+    <div class="page" id="page-help">
+
+      <div class="section-header mb-24">
+        <div>
+          <div class="section-title">Help & Support</div>
+          <div class="section-sub">Everything you need to know about the SSB Mentorship Portal</div>
+        </div>
+      </div>
+
+      <!-- How It Works -->
+      <div class="panel mb-24">
+        <div class="panel-header">
+          <div class="panel-title"><i class="bi bi-book" style="color:var(--green-light);margin-right:8px;"></i>How It Works</div>
+        </div>
+        <div class="panel-body">
+          <div class="help-steps">
+            <div class="help-step">
+              <div class="help-step-num">1</div>
+              <div>
+                <div class="fw-600 mb-4">Browse Mentors</div>
+                <div class="text-muted" style="font-size:13px;">Go to "Find a Mentor" to explore available mentors. Use the search bar to filter by name, role, organization, or skills.</div>
+              </div>
+            </div>
+            <div class="help-step">
+              <div class="help-step-num">2</div>
+              <div>
+                <div class="fw-600 mb-4">Book a Session</div>
+                <div class="text-muted" style="font-size:13px;">Click "Book Session" on a mentor card, select a date and available time slot, then confirm. A Google Meet link and calendar invite will be sent automatically.</div>
+              </div>
+            </div>
+            <div class="help-step">
+              <div class="help-step-num">3</div>
+              <div>
+                <div class="fw-600 mb-4">Join Your Session</div>
+                <div class="text-muted" style="font-size:13px;">When it's time, click the "Join" link from your Dashboard or My Sessions page to open the Google Meet call.</div>
+              </div>
+            </div>
+            <div class="help-step">
+              <div class="help-step-num">4</div>
+              <div>
+                <div class="fw-600 mb-4">Submit Feedback</div>
+                <div class="text-muted" style="font-size:13px;">After your session is completed, submit feedback and a star rating. Feedback is required before you can book another session.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- FAQ -->
+      <div class="panel mb-24">
+        <div class="panel-header">
+          <div class="panel-title"><i class="bi bi-chat-dots" style="color:var(--green-light);margin-right:8px;"></i>Frequently Asked Questions</div>
+        </div>
+        <div class="panel-body">
+          <div class="faq-item">
+            <div class="fw-600" style="margin-bottom:4px;">When can I book sessions?</div>
+            <div class="text-muted" style="font-size:13px;">Weekdays: 5:00 PM &ndash; 9:00 PM IST &nbsp;|&nbsp; Weekends: 3:00 PM &ndash; 8:00 PM IST. Each session lasts 60 minutes.</div>
+          </div>
+          <div class="faq-item">
+            <div class="fw-600" style="margin-bottom:4px;">Can I book multiple sessions at the same time?</div>
+            <div class="text-muted" style="font-size:13px;">No. The system prevents overlapping bookings. You cannot have two sessions at the same time, even with different mentors.</div>
+          </div>
+          <div class="faq-item">
+            <div class="fw-600" style="margin-bottom:4px;">Why can't I book a new session?</div>
+            <div class="text-muted" style="font-size:13px;">You need to submit feedback for all completed sessions before booking a new one. Check "My Sessions" for any sessions with pending feedback.</div>
+          </div>
+          <div class="faq-item">
+            <div class="fw-600" style="margin-bottom:4px;">How do I join a session?</div>
+            <div class="text-muted" style="font-size:13px;">Click the "Join" link next to your upcoming session on the Dashboard or My Sessions page. It opens the Google Meet call in a new tab.</div>
+          </div>
+          <div class="faq-item">
+            <div class="fw-600" style="margin-bottom:4px;">When does mentor feedback appear?</div>
+            <div class="text-muted" style="font-size:13px;">Mentors receive a feedback request 1 hour after the session ends. Once they submit, it will appear in your session history.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Contact -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title"><i class="bi bi-envelope" style="color:var(--green-light);margin-right:8px;"></i>Contact Support</div>
+        </div>
+        <div class="panel-body" style="text-align:center;padding:32px;">
+          <p class="text-muted mb-16">Having trouble or need access? Reach out to the program administrator.</p>
+          <a id="help-contact-btn" href="#" class="btn btn-primary">
+            <i class="bi bi-envelope"></i> Email Admin
+          </a>
+        </div>
+      </div>
+
+    </div><!-- /page-help -->
+
+  </div><!-- /main-content -->
+</div><!-- /app-wrapper -->
+
+<!-- ============================================================
+     BOOKING MODAL
+============================================================ -->
+<div class="modal-overlay" id="booking-modal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <div class="modal-title"><i class="bi bi-calendar-plus" style="color:var(--green-light);"></i> Book a Session</div>
+      <button class="modal-close" onclick="hideModal('booking-modal')">&#10005;</button>
+    </div>
+    <div class="modal-body">
+      <div class="panel" style="background:var(--gray-100);border:none;box-shadow:none;margin-bottom:20px;">
+        <div class="panel-body" style="padding:14px 16px;">
+          <div style="font-weight:700;color:var(--gray-800);" id="booking-mentor-name">Mentor Name</div>
+          <div style="font-size:12px;color:var(--gray-400);" id="booking-mentor-role"></div>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label"><i class="bi bi-calendar3"></i> Select Date</label>
+        <input type="date" class="form-control" id="booking-date" onchange="onBookingDateChange()">
+        <div style="font-size:11px;color:var(--gray-400);margin-top:4px;">
+          Weekdays: 5:00 PM – 9:00 PM IST &nbsp;|&nbsp; Weekends: 3:00 PM – 8:00 PM IST
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label"><i class="bi bi-clock"></i> Select Time Slot</label>
+        <select class="form-control" id="booking-slot" disabled>
+          <option value="">Select date first</option>
+        </select>
+      </div>
+
+      <div class="alert alert-success">
+        <i class="bi bi-camera-video-fill"></i>
+        <div>A Google Meet link and Calendar invite will be automatically generated and sent to you and the mentor.</div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="hideModal('booking-modal')">Cancel</button>
+      <button class="btn btn-primary" id="confirm-booking-btn" onclick="confirmBooking()">
+        <i class="bi bi-calendar-check"></i> Confirm Booking
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     STUDENT FEEDBACK MODAL (from My Sessions)
+============================================================ -->
+<div class="modal-overlay" id="student-feedback-modal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <div class="modal-title"><i class="bi bi-star-fill" style="color:#f4a261;"></i> Submit Feedback</div>
+      <button class="modal-close" onclick="hideModal('student-feedback-modal')">&#10005;</button>
+    </div>
+    <div class="modal-body">
+      <div style="font-size:13px;color:var(--gray-400);margin-bottom:20px;" id="fb-session-label">Session</div>
+      <input type="hidden" id="fb-row-index">
+
+      <div class="form-group">
+        <label class="form-label">Your Feedback</label>
+        <textarea class="form-control" id="fb-text" placeholder="Share your experience from this session..."></textarea>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Rating</label>
+        <div class="star-rating" id="student-star-rating">
+          <input type="radio" id="student-rating-5" name="student-rating" value="5">
+          <label for="student-rating-5">&#9733;</label>
+          <input type="radio" id="student-rating-4" name="student-rating" value="4">
+          <label for="student-rating-4">&#9733;</label>
+          <input type="radio" id="student-rating-3" name="student-rating" value="3">
+          <label for="student-rating-3">&#9733;</label>
+          <input type="radio" id="student-rating-2" name="student-rating" value="2">
+          <label for="student-rating-2">&#9733;</label>
+          <input type="radio" id="student-rating-1" name="student-rating" value="1">
+          <label for="student-rating-1">&#9733;</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="hideModal('student-feedback-modal')">Cancel</button>
+      <button class="btn btn-primary" id="submit-feedback-btn" onclick="submitStudentFeedback()">
+        <i class="bi bi-send"></i> Submit Feedback
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     PENDING FEEDBACK BLOCKER MODAL
+============================================================ -->
+<div class="modal-overlay" id="pending-feedback-modal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <div class="modal-title"><i class="bi bi-exclamation-triangle-fill" style="color:#f4a261;"></i> Feedback Required</div>
+    </div>
+    <div class="modal-body">
+      <div class="alert alert-warning">
+        <i class="bi bi-info-circle-fill"></i>
+        <div>
+          You must submit feedback for your previous mentorship session before booking another session.
+          <br><br>
+          <strong id="pending-fb-session">Session</strong>
+        </div>
+      </div>
+      <input type="hidden" id="pending-fb-rowindex">
+
+      <div style="font-size:13px;color:var(--gray-400);margin-bottom:16px;" id="pending-fb-session-label">Session</div>
+
+      <div class="form-group">
+        <label class="form-label">Your Feedback</label>
+        <textarea class="form-control" id="pending-fb-text" placeholder="Share your experience from this session..."></textarea>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Rating</label>
+        <div class="star-rating">
+          <input type="radio" id="pending-rating-5" name="pending-rating" value="5">
+          <label for="pending-rating-5">&#9733;</label>
+          <input type="radio" id="pending-rating-4" name="pending-rating" value="4">
+          <label for="pending-rating-4">&#9733;</label>
+          <input type="radio" id="pending-rating-3" name="pending-rating" value="3">
+          <label for="pending-rating-3">&#9733;</label>
+          <input type="radio" id="pending-rating-2" name="pending-rating" value="2">
+          <label for="pending-rating-2">&#9733;</label>
+          <input type="radio" id="pending-rating-1" name="pending-rating" value="1">
+          <label for="pending-rating-1">&#9733;</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="hideModal('pending-feedback-modal')">Cancel</button>
+      <button class="btn btn-primary" id="submit-pending-btn" onclick="submitPendingFeedback()">
+        <i class="bi bi-send"></i> Submit &amp; Continue to Booking
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================
+     TOAST CONTAINER
+============================================================ -->
+<div id="toast-container"></div>
+<script>
+  var SERVER_USER_EMAIL = '<?= userEmail ?>';
+</script>
+
+<?!= include('javascript'); ?>
+
+</body>
+</html>

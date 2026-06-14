@@ -1,0 +1,866 @@
+<script>
+// ============================================================
+// SSB MENTORSHIP PORTAL - javascript.html
+// ============================================================
+
+var APP = {
+  user: null,
+  mentors: [],
+  sessions: [],
+  selectedMentorId: null,
+  currentPage: 'dashboard'
+};
+
+var ADMIN_EMAIL_CLIENT = '';
+
+// ============================================================
+// INIT
+// ============================================================
+
+document.addEventListener('DOMContentLoaded', function () {
+  initApp();
+});
+
+function initApp() {
+  showLoading(true);
+  var emailToSend = (typeof SERVER_USER_EMAIL !== 'undefined' && SERVER_USER_EMAIL !== '')
+    ? SERVER_USER_EMAIL
+    : '';
+  google.script.run
+    .withSuccessHandler(onAuthResult)
+    .withFailureHandler(function (err) {
+      showLoading(false);
+      showToast('Authentication failed: ' + err.message, 'error');
+    })
+    .getAuthenticatedUser(emailToSend);
+}
+
+function onAuthResult(result) {
+  showLoading(false);
+
+  // Fetch admin email for help page contact button
+  google.script.run
+    .withSuccessHandler(function(email) { ADMIN_EMAIL_CLIENT = email || ''; })
+    .withFailureHandler(function() {})
+    .getAdminEmail();
+
+  if (result.status === 'student') {
+    APP.user = result;
+    renderStudentPortal();
+  } else if (result.status === 'mentor') {
+    APP.user = result;
+    renderMentorPortal();
+  } else {
+    renderAccessDenied(result.email || 'Unknown');
+  }
+}
+
+// ============================================================
+// STUDENT PORTAL
+// ============================================================
+
+function renderStudentPortal() {
+  document.getElementById('app-wrapper').classList.add('visible');
+
+  // Populate user info immediately
+  document.getElementById('sidebar-user-name').textContent = APP.user.name;
+  document.getElementById('sidebar-user-role').textContent = 'Roll: ' + APP.user.rollNo;
+  document.getElementById('sidebar-avatar').textContent = getInitials(APP.user.name);
+  document.getElementById('topbar-name').textContent = APP.user.name;
+  document.getElementById('topbar-email').textContent = APP.user.email;
+  document.getElementById('topbar-avatar').textContent = getInitials(APP.user.name);
+
+  // Pre-fill dashboard banner immediately from APP.user
+  setEl('dash-student-name', APP.user.name);
+  setEl('dash-roll', APP.user.rollNo);
+  setEl('dash-batch', APP.user.batch);
+
+  navigateTo('dashboard');
+}
+
+function navigateTo(page) {
+  APP.currentPage = page;
+
+  // Update nav items
+  document.querySelectorAll('.nav-item').forEach(function (el) {
+    el.classList.remove('active');
+  });
+  var activeNav = document.querySelector('[data-page="' + page + '"]');
+  if (activeNav) activeNav.classList.add('active');
+
+  // Hide all pages
+  document.querySelectorAll('.page').forEach(function (el) {
+    el.classList.remove('active');
+  });
+
+  // Show target page
+  var targetPage = document.getElementById('page-' + page);
+  if (targetPage) targetPage.classList.add('active');
+
+  // Update topbar title
+  var titles = {
+    dashboard: 'Dashboard',
+    mentors: 'Find a Mentor',
+    sessions: 'My Sessions',
+    help: 'Help & Support'
+  };
+  document.getElementById('topbar-title').textContent = titles[page] || 'SSB Portal';
+
+  // Load data for page
+  if (page === 'dashboard') loadDashboard();
+  if (page === 'mentors') loadMentors();
+  if (page === 'sessions') loadSessions();
+  if (page === 'help') loadHelpPage();
+
+  // Close mobile sidebar
+  closeSidebar();
+}
+
+// ============================================================
+// DASHBOARD
+// ============================================================
+
+function loadDashboard() {
+  // Guard: if user not loaded yet, retry after short delay
+  if (!APP.user || !APP.user.email) {
+    setTimeout(loadDashboard, 300);
+    return;
+  }
+  showPageLoader('page-dashboard', true);
+  google.script.run
+    .withSuccessHandler(onDashboardData)
+    .withFailureHandler(function (err) {
+      showPageLoader('page-dashboard', false);
+      showToast('Failed to load dashboard: ' + err.message, 'error');
+    })
+    .getDashboardStats(APP.user.email);
+}
+
+function onDashboardData(result) {
+  showPageLoader('page-dashboard', false);
+  if (result.status !== 'success') {
+    showToast(result.message, 'error');
+    return;
+  }
+
+  APP.sessions = result.sessions || [];
+
+  // Update stat cards
+  setEl('stat-total', result.total);
+  setEl('stat-upcoming', result.upcoming || 0);
+  setEl('stat-completed', result.completed);
+  setEl('stat-pending-fb', result.pendingFeedback);
+
+  // Update tab counts
+  updateTabCounts('dash', APP.sessions);
+
+  // Always set from APP.user -- never rely on result for user info
+  setEl('dash-student-name', APP.user.name);
+  setEl('dash-roll', APP.user.rollNo);
+  setEl('dash-batch', APP.user.batch);
+
+  // Render sessions table
+  renderSessionsTable('dashboard-sessions-body', APP.sessions);
+}
+
+function renderSessionsTable(tbodyId, sessions) {
+  var tbody = document.getElementById(tbodyId);
+  if (!tbody) return;
+
+  var isSessionsPage = (tbodyId === 'sessions-tbody');
+  var colSpan = isSessionsPage ? 7 : 6;
+
+  if (!sessions || sessions.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="' + colSpan + '" class="text-center py-4"><div class="empty-state"><i class="bi bi-calendar-x"></i><p>No sessions yet. Book your first session!</p></div></td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = sessions.map(function (s) {
+    var now = new Date();
+    var sessionDT = null;
+    try { sessionDT = new Date(s.dateTime); } catch(e) {}
+    var isUpcoming = (sessionDT && !isNaN(sessionDT.getTime()) && sessionDT > now);
+    var rowClass = isUpcoming ? 'session-upcoming' : 'session-completed';
+    var chipHtml = isUpcoming
+      ? '<span class="session-status-chip chip-upcoming">Upcoming</span>'
+      : '<span class="session-status-chip chip-completed">Completed</span>';
+
+    var stuFbStatus = (s.studentFeedback && s.studentRating)
+      ? '<span class="badge badge-success"><i class="bi bi-check-circle-fill"></i> Submitted</span>'
+      : '<span class="badge badge-warning"><i class="bi bi-clock-fill"></i> Pending</span>';
+
+    var menFbStatus = (s.mentorFeedback && s.mentorRating)
+      ? '<span class="badge badge-success"><i class="bi bi-check-circle-fill"></i> Submitted</span>'
+      : '<span class="badge badge-neutral"><i class="bi bi-hourglass"></i> Awaiting</span>';
+
+    var meetBtn = s.meetLink
+      ? '<a href="' + s.meetLink + '" target="_blank" class="meet-link"><i class="bi bi-camera-video-fill"></i> Join</a>'
+      : '<span class="text-muted">—</span>';
+
+    var fbBtn = '';
+    if (!isUpcoming && (!s.studentFeedback || !s.studentRating)) {
+      fbBtn = '<button class="btn btn-sm btn-outline mt-1" onclick="openFeedbackModal(' + s.rowIndex + ', \'' + escStr(s.msnSession) + '\', \'' + escStr(s.mentor) + '\')"><i class="bi bi-star"></i> Give Feedback</button>';
+    }
+
+    var recordingCol = isSessionsPage
+      ? '<td>' + (s.recording
+          ? '<a href="' + escStr(s.recording) + '" target="_blank" class="meet-link"><i class="bi bi-play-circle-fill"></i> Watch</a>'
+          : '<span class="text-muted" style="font-size:12px;">Pending</span>') + '</td>'
+      : '';
+
+    return '<tr class="' + rowClass + '">'
+      + '<td><span class="fw-600 text-green">' + escStr(s.msnSession) + '</span>' + chipHtml + '</td>'
+      + '<td>' + escStr(s.mentor) + '</td>'
+      + '<td><span style="font-size:12px;">' + formatDT(s.dateTime) + ' IST</span></td>'
+      + '<td>' + meetBtn + '</td>'
+      + recordingCol
+      + '<td>' + stuFbStatus + fbBtn + '</td>'
+      + '<td>' + menFbStatus + '</td>'
+      + '</tr>';
+  }).join('');
+}
+
+// ============================================================
+// SESSION TAB FILTERING
+// ============================================================
+
+function filterSessionsTab(context, filter, btn) {
+  // Update active tab styling
+  var parentId = (context === 'dashboard') ? 'dashboard-tabs' : 'sessions-tabs';
+  var parent = document.getElementById(parentId);
+  if (parent) {
+    parent.querySelectorAll('.tab-btn').forEach(function(b) {
+      b.classList.remove('active');
+    });
+  }
+  if (btn) btn.classList.add('active');
+
+  // Filter sessions
+  var allSessions = APP.sessions;
+  var now = new Date();
+  var filtered;
+
+  if (filter === 'upcoming') {
+    filtered = allSessions.filter(function(s) {
+      try {
+        var dt = new Date(s.dateTime);
+        return !isNaN(dt.getTime()) && dt > now;
+      } catch(e) { return false; }
+    });
+  } else if (filter === 'completed') {
+    filtered = allSessions.filter(function(s) {
+      try {
+        var dt = new Date(s.dateTime);
+        return isNaN(dt.getTime()) || dt <= now;
+      } catch(e) { return true; }
+    });
+  } else {
+    filtered = allSessions;
+  }
+
+  // Render the filtered table
+  var tbodyId = (context === 'dashboard') ? 'dashboard-sessions-body' : 'sessions-tbody';
+  renderSessionsTable(tbodyId, filtered);
+}
+
+function updateTabCounts(prefix, sessions) {
+  var now = new Date();
+  var upcomingCount = 0;
+  var completedCount = 0;
+
+  sessions.forEach(function(s) {
+    try {
+      var dt = new Date(s.dateTime);
+      if (!isNaN(dt.getTime()) && dt > now) {
+        upcomingCount++;
+      } else {
+        completedCount++;
+      }
+    } catch(e) {
+      completedCount++;
+    }
+  });
+
+  setEl(prefix + '-count-all', sessions.length);
+  setEl(prefix + '-count-upcoming', upcomingCount);
+  setEl(prefix + '-count-completed', completedCount);
+}
+
+// ============================================================
+// MENTORS PAGE
+// ============================================================
+
+function loadMentors() {
+  var grid = document.getElementById('mentor-grid');
+  grid.innerHTML = '<div class="empty-state"><div class="loading-spinner" style="margin:0 auto;border-top-color:var(--green-light);"></div><p class="mt-8">Loading mentors...</p></div>';
+
+  google.script.run
+    .withSuccessHandler(onMentorsData)
+    .withFailureHandler(function (err) {
+      grid.innerHTML = '<div class="empty-state"><i class="bi bi-exclamation-circle"></i><p>Failed to load mentors.</p></div>';
+      showToast('Error: ' + err.message, 'error');
+    })
+    .getAllMentors();
+}
+
+function onMentorsData(result) {
+  if (result.status !== 'success') {
+    showToast(result.message, 'error');
+    return;
+  }
+  APP.mentors = result.data || [];
+  renderMentorGrid(APP.mentors);
+}
+
+function renderMentorGrid(mentors) {
+  var grid = document.getElementById('mentor-grid');
+
+  if (!mentors || mentors.length === 0) {
+    grid.innerHTML = '<div class="empty-state"><i class="bi bi-people"></i><p>No mentors found.</p></div>';
+    return;
+  }
+
+  grid.innerHTML = mentors.map(function (m) {
+    var photo = m.photoLink
+      ? '<img src="' + escStr(m.photoLink) + '" class="mentor-photo" alt="' + escStr(m.name) + '" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\'">'
+        + '<div class="mentor-photo-placeholder" style="display:none;"><i class="bi bi-person-fill"></i></div>'
+      : '<div class="mentor-photo-placeholder"><i class="bi bi-person-fill"></i></div>';
+
+    var skills = m.skills
+      ? m.skills.toString().split(',').slice(0, 5).map(function (s) {
+          return '<span class="skill-tag">' + escStr(s.trim()) + '</span>';
+        }).join('')
+      : '';
+
+    var linkedinBtn = m.linkedin
+      ? '<a href="' + escStr(m.linkedin) + '" target="_blank" class="btn btn-ghost btn-sm"><i class="bi bi-linkedin"></i> LinkedIn</a>'
+      : '';
+
+    var portfolioBtn = m.portfolioLink
+      ? '<a href="' + escStr(m.portfolioLink) + '" target="_blank" class="btn btn-ghost btn-sm"><i class="bi bi-globe2"></i> Portfolio</a>'
+      : '';
+
+    return '<div class="mentor-card">'
+      + '<div class="mentor-card-top">'
+      + '<div style="display:flex;flex-direction:column;align-items:center;gap:0;">' + photo + '</div>'
+      + '<div style="flex:1;min-width:0;">'
+      + '<div class="mentor-name">' + escStr(m.name) + '</div>'
+      + '<div class="mentor-role">' + escStr(m.currentRole || '') + '</div>'
+      + '<div class="mentor-org">' + escStr(m.currentOrg || '') + '</div>'
+      + '</div></div>'
+      + '<div class="mentor-card-body">'
+      + '<div class="mentor-meta">'
+      + (m.yearsExp ? '<div class="mentor-meta-item"><i class="bi bi-briefcase-fill"></i>' + escStr(m.yearsExp.toString()) + ' yrs exp</div>' : '')
+      + (m.university ? '<div class="mentor-meta-item"><i class="bi bi-mortarboard-fill"></i>' + escStr(m.university) + '</div>' : '')
+      + '</div>'
+      + (skills ? '<div class="mentor-skills">' + skills + '</div>' : '')
+      + '</div>'
+      + '<div class="mentor-card-footer">'
+      + linkedinBtn
+      + portfolioBtn
+      + '<button class="btn btn-primary btn-sm" style="margin-left:auto;" onclick="openBookingModal(\'' + escStr(m.id.toString()) + '\')">'
+      + '<i class="bi bi-calendar-plus"></i> Book Session</button>'
+      + '</div></div>';
+  }).join('');
+}
+
+function filterMentors() {
+  var query = document.getElementById('mentor-search').value.toLowerCase();
+  if (!query) {
+    renderMentorGrid(APP.mentors);
+    return;
+  }
+  var filtered = APP.mentors.filter(function (m) {
+    return (m.name + m.currentRole + m.currentOrg + m.skills).toLowerCase().includes(query);
+  });
+  renderMentorGrid(filtered);
+}
+
+// ============================================================
+// SESSIONS PAGE
+// ============================================================
+
+function loadSessions() {
+  showPageLoader('page-sessions', true);
+  google.script.run
+    .withSuccessHandler(function (result) {
+      showPageLoader('page-sessions', false);
+      if (result.status !== 'success') { showToast(result.message, 'error'); return; }
+      APP.sessions = result.data || [];
+      renderSessionsTable('sessions-tbody', APP.sessions);
+      updateTabCounts('sess', APP.sessions);
+    })
+    .withFailureHandler(function (err) {
+      showPageLoader('page-sessions', false);
+      showToast('Error: ' + err.message, 'error');
+    })
+    .getSessionsForStudent(APP.user.email);
+}
+
+// ============================================================
+// HELP PAGE
+// ============================================================
+
+function loadHelpPage() {
+  var contactBtn = document.getElementById('help-contact-btn');
+  if (contactBtn) {
+    var userEmail = (APP.user && APP.user.email) ? APP.user.email : '';
+    var subject = encodeURIComponent('Help Request - SSB Mentorship Portal');
+    var body = encodeURIComponent('Hello,\n\nI need help with the SSB Mentorship Portal.\n\nMy email: ' + userEmail + '\n\nIssue:\n\n');
+    contactBtn.href = 'https://mail.google.com/mail/?view=cm&to=' + ADMIN_EMAIL_CLIENT + '&su=' + subject + '&body=' + body;
+    contactBtn.target = '_blank';
+  }
+}
+
+// ============================================================
+// BOOKING MODAL
+// ============================================================
+
+function openBookingModal(mentorId) {
+  // First check for pending feedback
+  showLoading(true);
+  google.script.run
+    .withSuccessHandler(function (result) {
+      showLoading(false);
+      if (result.status !== 'success') { showToast(result.message, 'error'); return; }
+
+      if (result.hasPending) {
+        // Show feedback required message
+        showPendingFeedbackAlert(result.sessions[0]);
+        return;
+      }
+
+      // Proceed to booking
+      APP.selectedMentorId = mentorId;
+      var mentor = APP.mentors.find(function (m) { return m.id.toString() === mentorId.toString(); });
+      if (!mentor) { showToast('Mentor not found.', 'error'); return; }
+
+      document.getElementById('booking-mentor-name').textContent = mentor.name;
+      document.getElementById('booking-mentor-role').textContent = mentor.currentRole + ' at ' + mentor.currentOrg;
+      document.getElementById('booking-date').value = '';
+      document.getElementById('booking-slot').innerHTML = '<option value="">Select date first</option>';
+      document.getElementById('booking-slot').disabled = true;
+
+      showModal('booking-modal');
+    })
+    .withFailureHandler(function (err) {
+      showLoading(false);
+      showToast('Error: ' + err.message, 'error');
+    })
+    .checkPendingFeedback(APP.user.email);
+}
+
+function onBookingDateChange() {
+  var dateVal = document.getElementById('booking-date').value;
+  if (!dateVal) return;
+
+  document.getElementById('booking-slot').innerHTML = '<option value="">Loading slots...</option>';
+  document.getElementById('booking-slot').disabled = true;
+
+  google.script.run
+    .withSuccessHandler(function (result) {
+      var slotSel = document.getElementById('booking-slot');
+      if (result.status !== 'success' || !result.slots.length) {
+        slotSel.innerHTML = '<option value="">No slots available for this day</option>';
+        return;
+      }
+      slotSel.innerHTML = '<option value="">Choose a time slot</option>'
+        + result.slots.map(function (s) {
+            return '<option value="' + s.value + '">' + s.label + ' IST</option>';
+          }).join('');
+      slotSel.disabled = false;
+    })
+    .withFailureHandler(function (err) {
+      document.getElementById('booking-slot').innerHTML = '<option value="">Error loading slots</option>';
+      showToast('Error: ' + err.message, 'error');
+    })
+    .getAvailableSlots(dateVal);
+}
+
+function confirmBooking() {
+  var slot = document.getElementById('booking-slot').value;
+  if (!slot) { showToast('Please select a time slot.', 'warning'); return; }
+  if (!APP.selectedMentorId) { showToast('No mentor selected.', 'error'); return; }
+
+  var btn = document.getElementById('confirm-booking-btn');
+  setButtonLoading(btn, true, 'Booking...');
+
+  google.script.run
+    .withSuccessHandler(function (result) {
+      setButtonLoading(btn, false, '<i class="bi bi-calendar-check"></i> Confirm Booking');
+      if (result.status !== 'success') {
+        showToast(result.message, 'error');
+        return;
+      }
+      hideModal('booking-modal');
+      showToast('Session ' + result.sessionNum + ' booked successfully!', 'success');
+      setTimeout(function() { navigateTo('dashboard'); }, 1500);
+    })
+    .withFailureHandler(function (err) {
+      setButtonLoading(btn, false, '<i class="bi bi-calendar-check"></i> Confirm Booking');
+      showToast('Booking failed: ' + err.message, 'error');
+    })
+    .bookSession(APP.user.email, APP.selectedMentorId, slot);
+}
+
+// ============================================================
+// STUDENT FEEDBACK MODAL
+// ============================================================
+
+function openFeedbackModal(rowIndex, msnSession, mentorName) {
+  document.getElementById('fb-session-label').textContent = msnSession + ' with ' + mentorName;
+  document.getElementById('fb-row-index').value = rowIndex;
+  document.getElementById('fb-text').value = '';
+  document.querySelectorAll('#student-feedback-modal input[name="student-rating"]').forEach(function (r) {
+    r.checked = false;
+  });
+  showModal('student-feedback-modal');
+}
+
+function submitStudentFeedback() {
+  var rowIndex = parseInt(document.getElementById('fb-row-index').value);
+  var feedbackText = document.getElementById('fb-text').value.trim();
+  var ratingEl = document.querySelector('#student-feedback-modal input[name="student-rating"]:checked');
+
+  if (!feedbackText) { showToast('Please enter your feedback.', 'warning'); return; }
+  if (!ratingEl) { showToast('Please select a rating.', 'warning'); return; }
+
+  var btn = document.getElementById('submit-feedback-btn');
+  setButtonLoading(btn, true, 'Submitting...');
+
+  google.script.run
+    .withSuccessHandler(function (result) {
+      setButtonLoading(btn, false, '<i class="bi bi-send"></i> Submit Feedback');
+      if (result.status !== 'success') { showToast(result.message, 'error'); return; }
+      hideModal('student-feedback-modal');
+      showToast('Feedback submitted successfully!', 'success');
+      loadDashboard();
+    })
+    .withFailureHandler(function (err) {
+      setButtonLoading(btn, false, '<i class="bi bi-send"></i> Submit Feedback');
+      showToast('Error: ' + err.message, 'error');
+    })
+    .submitStudentFeedback(rowIndex, feedbackText, parseInt(ratingEl.value));
+}
+
+// ============================================================
+// PENDING FEEDBACK ALERT
+// ============================================================
+
+function showPendingFeedbackAlert(session) {
+  document.getElementById('pending-fb-session').textContent = session.msnSession + ' with ' + session.mentor;
+  document.getElementById('pending-fb-rowindex').value = session.rowIndex;
+  document.getElementById('pending-fb-session-label').textContent = session.msnSession + ' with ' + session.mentor;
+  document.getElementById('pending-fb-text').value = '';
+  document.querySelectorAll('#pending-feedback-modal input[name="pending-rating"]').forEach(function (r) {
+    r.checked = false;
+  });
+  showModal('pending-feedback-modal');
+}
+
+function submitPendingFeedback() {
+  var rowIndex = parseInt(document.getElementById('pending-fb-rowindex').value);
+  var feedbackText = document.getElementById('pending-fb-text').value.trim();
+  var ratingEl = document.querySelector('#pending-feedback-modal input[name="pending-rating"]:checked');
+
+  if (!feedbackText) { showToast('Please enter your feedback.', 'warning'); return; }
+  if (!ratingEl) { showToast('Please select a rating.', 'warning'); return; }
+
+  var btn = document.getElementById('submit-pending-btn');
+  setButtonLoading(btn, true, 'Submitting...');
+
+  google.script.run
+    .withSuccessHandler(function (result) {
+      setButtonLoading(btn, false, '<i class="bi bi-send"></i> Submit & Continue');
+      if (result.status !== 'success') { showToast(result.message, 'error'); return; }
+      hideModal('pending-feedback-modal');
+      showToast('Feedback submitted! You may now book a session.', 'success');
+      // Now open booking modal
+      if (APP.selectedMentorId) openBookingModal(APP.selectedMentorId);
+    })
+    .withFailureHandler(function (err) {
+      setButtonLoading(btn, false, '<i class="bi bi-send"></i> Submit & Continue');
+      showToast('Error: ' + err.message, 'error');
+    })
+    .submitStudentFeedback(rowIndex, feedbackText, parseInt(ratingEl.value));
+}
+
+// ============================================================
+// MENTOR PORTAL
+// ============================================================
+
+function renderMentorPortal() {
+  document.getElementById('mentor-portal').classList.add('visible');
+  document.getElementById('mentor-portal-name').textContent = APP.user.name;
+
+  loadMentorSessions();
+}
+
+function loadMentorSessions() {
+  var container = document.getElementById('mentor-sessions-container');
+  container.innerHTML = '<div class="empty-state"><div class="loading-spinner" style="margin:0 auto;"></div><p class="mt-8">Loading sessions...</p></div>';
+
+  google.script.run
+    .withSuccessHandler(onMentorSessionsData)
+    .withFailureHandler(function (err) {
+      container.innerHTML = '<div class="empty-state"><i class="bi bi-exclamation-circle"></i><p>' + err.message + '</p></div>';
+    })
+    .getSessionsForMentor(APP.user.name);
+}
+
+function onMentorSessionsData(result) {
+  var container = document.getElementById('mentor-sessions-container');
+  if (result.status !== 'success') {
+    container.innerHTML = '<div class="empty-state"><p>' + result.message + '</p></div>';
+    return;
+  }
+
+  var sessions = result.data || [];
+  var pendingSessions = sessions.filter(function (s) {
+    return !s.mentorFeedback || !s.mentorRating;
+  });
+
+  if (pendingSessions.length === 0) {
+    container.innerHTML = '<div class="panel"><div class="panel-body"><div class="empty-state"><i class="bi bi-check-circle-fill text-green"></i><p>All feedback submitted. Thank you!</p></div></div></div>';
+    return;
+  }
+
+  container.innerHTML = pendingSessions.map(function (s) {
+    return '<div class="panel mb-16">'
+      + '<div class="panel-header">'
+      + '<div>'
+      + '<div class="panel-title">' + escStr(s.msnSession) + '</div>'
+      + '<div class="text-muted" style="font-size:12px;">' + escStr(s.dateTime) + ' IST</div>'
+      + '</div>'
+      + '<span class="badge badge-warning">Feedback Pending</span>'
+      + '</div>'
+      + '<div class="panel-body">'
+      + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">'
+      + '<div><div class="form-label">Student</div><div class="fw-600">' + escStr(s.fullName) + '</div></div>'
+      + '<div><div class="form-label">Roll No</div><div>' + escStr(s.rollNo) + '</div></div>'
+      + '<div><div class="form-label">Batch</div><div>' + escStr(s.batch) + '</div></div>'
+      + '<div><div class="form-label">Student Email</div><div style="font-size:12px;">' + escStr(s.studentEmail) + '</div></div>'
+      + '</div>'
+      + '<div class="form-group">'
+      + '<label class="form-label">Your Feedback</label>'
+      + '<textarea class="form-control" id="mentor-fb-text-' + s.rowIndex + '" placeholder="Share your observations about this student\'s session..."></textarea>'
+      + '</div>'
+      + '<div class="form-group">'
+      + '<label class="form-label">Rating</label>'
+      + buildStarRating('mentor-fb-rating-' + s.rowIndex, 'mentor-rating-' + s.rowIndex)
+      + '</div>'
+      + '<button class="btn btn-primary" onclick="submitMentorFeedbackForm(' + s.rowIndex + ')">'
+      + '<i class="bi bi-send"></i> Submit Feedback</button>'
+      + '</div></div>';
+  }).join('');
+}
+
+function submitMentorFeedbackForm(rowIndex) {
+  var feedbackText = document.getElementById('mentor-fb-text-' + rowIndex).value.trim();
+  var ratingEl = document.querySelector('input[name="mentor-rating-' + rowIndex + '"]:checked');
+
+  if (!feedbackText) { showToast('Please enter your feedback.', 'warning'); return; }
+  if (!ratingEl) { showToast('Please select a rating.', 'warning'); return; }
+
+  var btn = event.target;
+  setButtonLoading(btn, true, 'Submitting...');
+
+  google.script.run
+    .withSuccessHandler(function (result) {
+      setButtonLoading(btn, false, '<i class="bi bi-send"></i> Submit Feedback');
+      if (result.status !== 'success') { showToast(result.message, 'error'); return; }
+      showToast('Feedback submitted successfully!', 'success');
+      loadMentorSessions();
+    })
+    .withFailureHandler(function (err) {
+      setButtonLoading(btn, false, '<i class="bi bi-send"></i> Submit Feedback');
+      showToast('Error: ' + err.message, 'error');
+    })
+    .submitMentorFeedback(rowIndex, feedbackText, parseInt(ratingEl.value));
+}
+
+function buildStarRating(groupId, inputName) {
+  var html = '<div class="star-rating" id="' + groupId + '">';
+  for (var i = 5; i >= 1; i--) {
+    html += '<input type="radio" id="' + inputName + '-' + i + '" name="' + inputName + '" value="' + i + '">';
+    html += '<label for="' + inputName + '-' + i + '">&#9733;</label>';
+  }
+  html += '</div>';
+  return html;
+}
+
+// ============================================================
+// ACCESS DENIED
+// ============================================================
+
+function renderAccessDenied(email) {
+  var el = document.getElementById('access-denied');
+  el.style.display = 'flex';
+  document.getElementById('denied-email').textContent = email;
+
+  google.script.run
+    .withSuccessHandler(function (adminEmail) {
+      var contactBtn = document.getElementById('contact-admin-btn');
+      if (contactBtn && adminEmail) {
+        contactBtn.href = 'mailto:' + adminEmail + '?subject=Access%20Request%20-%20SSB%20Mentorship%20Portal&body=Hello%2C%0A%0AMy%20email%20' + encodeURIComponent(email) + '%20is%20not%20registered%20in%20the%20SSB%20Mentorship%20Portal.%20Please%20grant%20me%20access.%0A%0AThank%20you.';
+      }
+    })
+    .withFailureHandler(function () {})
+    .getAdminEmail();
+}
+
+// ============================================================
+// MODAL HELPERS
+// ============================================================
+
+function showModal(id) {
+  var modal = document.getElementById(id);
+  if (modal) modal.classList.add('show');
+}
+
+function hideModal(id) {
+  var modal = document.getElementById(id);
+  if (modal) modal.classList.remove('show');
+}
+
+// Close modal on overlay click
+document.addEventListener('click', function (e) {
+  if (e.target.classList.contains('modal-overlay')) {
+    e.target.classList.remove('show');
+  }
+});
+
+// ============================================================
+// TOAST
+// ============================================================
+
+function showToast(message, type) {
+  type = type || 'success';
+  var icons = { success: '&#10003;', error: '&#10007;', warning: '&#9888;' };
+  var container = document.getElementById('toast-container');
+  var toast = document.createElement('div');
+  toast.className = 'toast ' + (type === 'error' ? 'error' : type === 'warning' ? 'warning' : '');
+  toast.innerHTML = '<span class="toast-icon">' + (icons[type] || icons.success) + '</span>'
+    + '<span class="toast-msg">' + message + '</span>';
+  container.appendChild(toast);
+  setTimeout(function () {
+    toast.style.opacity = '0';
+    toast.style.transition = 'opacity 0.3s';
+    setTimeout(function () { toast.remove(); }, 300);
+  }, 4000);
+}
+
+// ============================================================
+// LOADING
+// ============================================================
+
+function showLoading(show) {
+  var el = document.getElementById('loading-screen');
+  if (!el) return;
+  if (show) {
+    el.style.display = 'flex';
+    el.classList.remove('hide');
+  } else {
+    el.classList.add('hide');
+    setTimeout(function () { el.style.display = 'none'; }, 400);
+  }
+}
+
+function showPageLoader(pageId, show) {
+  var loader = document.getElementById(pageId + '-loader');
+  if (!loader) return;
+  loader.style.display = show ? 'flex' : 'none';
+}
+
+// ============================================================
+// BUTTON LOADING STATE
+// ============================================================
+
+function setButtonLoading(btn, loading, label) {
+  if (!btn) return;
+  btn.disabled = loading;
+  if (loading) {
+    btn.dataset.originalHtml = btn.innerHTML;
+    btn.innerHTML = '<span class="loading-spinner" style="width:14px;height:14px;border-width:2px;display:inline-block;"></span> ' + label;
+  } else {
+    btn.innerHTML = label || btn.dataset.originalHtml || label;
+    btn.disabled = false;
+  }
+}
+
+// ============================================================
+// SIDEBAR
+// ============================================================
+
+function toggleSidebar() {
+  var sidebar = document.getElementById('sidebar');
+  var overlay = document.getElementById('sidebar-overlay');
+  sidebar.classList.toggle('open');
+  overlay.classList.toggle('show');
+}
+
+function closeSidebar() {
+  var sidebar = document.getElementById('sidebar');
+  var overlay = document.getElementById('sidebar-overlay');
+  sidebar.classList.remove('open');
+  overlay.classList.remove('show');
+}
+
+// ============================================================
+// UTILITIES
+// ============================================================
+
+function setEl(id, value) {
+  var el = document.getElementById(id);
+  if (el) el.textContent = value;
+}
+
+function escStr(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatDT(dt) {
+  if (!dt) return '—';
+  try {
+    var d = new Date(dt);
+    if (isNaN(d.getTime())) return String(dt);
+    var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    var day = String(d.getDate()).padStart(2, '0');
+    var mon = months[d.getMonth()];
+    var year = d.getFullYear();
+    var h = d.getHours();
+    var ampm = h >= 12 ? 'PM' : 'AM';
+    var hour = h > 12 ? h - 12 : (h === 0 ? 12 : h);
+    var min = String(d.getMinutes()).padStart(2, '0');
+    return day + ' ' + mon + ' ' + year + ', ' + hour + ':' + min + ' ' + ampm;
+  } catch(e) {
+    return String(dt);
+  }
+}
+
+function getInitials(name) {
+  if (!name) return '?';
+  return name.split(' ').slice(0, 2).map(function (n) { return n[0]; }).join('').toUpperCase();
+}
+
+function setMinBookingDate() {
+  var dateInput = document.getElementById('booking-date');
+  if (!dateInput) return;
+  var today = new Date();
+  var yyyy = today.getFullYear();
+  var mm = String(today.getMonth() + 1).padStart(2, '0');
+  var dd = String(today.getDate()).padStart(2, '0');
+  dateInput.min = yyyy + '-' + mm + '-' + dd;
+}
+
+// Set min date when booking modal opens
+document.addEventListener('DOMContentLoaded', function () {
+  setMinBookingDate();
+});
+</script>
